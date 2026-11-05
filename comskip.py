@@ -49,6 +49,14 @@ def parse_edl(text):
     return merged
 
 
+def pad_breaks(breaks, before=0.0):
+    """Breaks started `before` seconds later, so the show's last moments before an ad stay in
+    when Comskip calls the break early (recording.comskip_pad_seconds). A break left shorter
+    than MIN_BREAK_SECONDS is dropped."""
+    before = max(float(before or 0), 0.0)
+    return [(start + before, end) for start, end in breaks if end - start - before >= MIN_BREAK_SECONDS]
+
+
 def chapters(breaks, duration=None):
     """[(start, end, title)] covering the whole recording, alternating Show/Commercial"""
     end_of_file = max(duration or 0, breaks[-1][1] if breaks else 0)

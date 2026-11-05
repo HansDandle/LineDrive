@@ -1658,7 +1658,7 @@ def notify_jellyfin(host_path):
 
 # ---- Comskip -------------------------------------------------------------------------------------
 # Config recording.comskip (default off), recording.comskip_ini (default: comskip.ini beside this
-# file). One recording at a time, at low priority, so it never competes with live recordings.
+# file), recording.comskip_pad_seconds (start each break this much later; default 0). One recording at a time, at low priority, so it never competes with live recordings.
 COMSKIP_QUEUE = None
 COMSKIP_STATUS = {'current': None, 'waiting': 0}
 
@@ -1693,6 +1693,7 @@ def _comskip_worker():
             if os.path.exists(path):
                 name = os.path.basename(path)
                 breaks, _ = comskip.find_breaks(path, comskip_bin(), config.get('recording', 'comskip_ini', '') or None)
+                breaks = comskip.pad_breaks(breaks, config.get('recording', 'comskip_pad_seconds', 0))
                 cut = None
                 if breaks and config.get('recording', 'comskip_mode', 'chapters') == 'cut':
                     days = recycle_days()

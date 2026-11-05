@@ -5,6 +5,11 @@ All notable changes to LineDrive will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.5] - 2026-11-04
+
+### Added
+- **Commercial padding** (`recording.comskip_pad_seconds`, default 0): each ad break Comskip finds starts this many seconds later, so the last moments of the show before a break aren't cut or skipped when Comskip calls the break early. Applies to both `cut` and `chapters` modes; a break the padding leaves shorter than 5 seconds is dropped.
+
 ## [4.2.4] - 2026-10-25
 
 ### Fixed

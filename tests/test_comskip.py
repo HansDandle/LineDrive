@@ -21,6 +21,16 @@ def test_parse_edl():
     assert comskip.parse_edl("garbage\n10 20 x\n") == []
 
 
+def test_pad_breaks():
+    breaks = [(612.35, 801.0), (1650.0, 1660.0)]
+    assert comskip.pad_breaks(breaks, 5) == [(617.35, 801.0), (1655.0, 1660.0)]
+    # A break the padding leaves under MIN_BREAK_SECONDS is dropped
+    assert comskip.pad_breaks(breaks, 6) == [(618.35, 801.0)]
+    assert comskip.pad_breaks(breaks, 0) == breaks
+    assert comskip.pad_breaks(breaks, None) == breaks
+    assert comskip.pad_breaks(breaks, -3) == breaks
+
+
 def test_chapters_cover_the_whole_recording():
     breaks = [(612.35, 801.0), (1650.0, 1830.4)]
     assert comskip.chapters(breaks, 1800.0 + 60) == [
