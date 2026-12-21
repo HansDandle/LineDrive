@@ -854,6 +854,7 @@ TUNER_COUNT = None  # from the devices; remembered so a moment they don't answer
 BOX_TUNERS = {}  # box -> tuner count last seen, so tuner numbers stay put while a box is down
 BOXES_DOWN = []  # boxes that didn't answer the last status check
 LIVE = None  # live TV viewers (live.LiveTV), set up with the routes below
+CLIPS = None  # the "clip it" buffer (clips.ClipBuffer), set up with the routes below
 ACTIVE_RECORDINGS = {}  # filename -> info about recordings in progress (for the status display)
 RESTARTING = False  # set while settings are applied by restarting; recordings stopped for it get resumed
 RECORDING_FAILURES = []  # recent recordings that couldn't start or died, newest last (for the status display)
@@ -963,7 +964,8 @@ def tuner_details():
     global TUNER_COUNT, BOXES_DOWN
     ours = {(rec.get('box') or HDHR_IP, rec['channel_number']) for rec in list(ACTIVE_RECORDINGS.values())}
     statuses = [(ip, _box_status(ip)) for ip in ALL_BOXES]
-    tuners, BOXES_DOWN = tuner_pool.combine_status(statuses, BOX_TUNERS, ours, LIVE.holding() if LIVE else ())
+    held = (LIVE.holding() if LIVE else set()) | (CLIPS.holding() if CLIPS else set())
+    tuners, BOXES_DOWN = tuner_pool.combine_status(statuses, BOX_TUNERS, ours, held)
     TUNER_COUNT = sum(BOX_TUNERS.values()) or TUNER_COUNT
     return tuners
 
@@ -984,6 +986,10 @@ def make_room(channel, title):
     """Before a recording starts: if no tuner is free for the channel, stop a live TV viewer on a
     box that carries it. Returns no_tuner_message's answer afterwards."""
     busy = no_tuner_message(channel)
+    if busy and CLIPS and CLIPS.give_way(CHANNEL_BOXES.get(str(channel))):
+        print(f"[Clips] Paused the clip buffer to record {title or f'channel {channel}'}")
+        t.sleep(2)  # the tuner takes a moment to let go
+        busy = no_tuner_message(channel)
     if busy and LIVE:
         title = title or f"channel {channel}"
         stopped = LIVE.stop_for_recording(CHANNEL_BOXES.get(str(channel)), title)
@@ -5099,6 +5105,89 @@ def run_live_reaper():
         except Exception as e:
             print(f"[Live] {e}")
 
+# ---- "Clip it": the last 30 seconds of what the TV shows -----------------------------------------
+import clips as clip_tv
+
+def clips_folder():
+    return os.path.expanduser(config.get('clips', 'folder', '') or os.path.join(SAVE_DIR, 'Clips'))
+
+def _clip_saved(info):
+    mqtt_poke()
+
+CLIPS = clip_tv.ClipBuffer(os.path.join(DATA_DIR, 'clipbuffer'), clips_folder(), on_saved=_clip_saved)
+
+def _clip_tune(channel):
+    """(box, stream url, ffmpeg) for the clip buffer, or ClipError. Antenna boxes only, and only
+    a free tuner: the buffer never takes one from a recording or a viewer."""
+    if channel not in channels:
+        raise clip_tv.ClipError(f"Channel {channel} isn't in the HDHomeRun's lineup.")
+    boxes = [b for b in boxes_for(channel) if not iptv.is_iptv(b)]
+    if not boxes:
+        raise clip_tv.ClipError(f"Channel {channel} isn't on the antenna.")
+    busy = no_tuner_message(channel)
+    if busy:
+        raise clip_tv.ClipError(busy.replace('Stop one of those to record this.', 'The clip buffer waits for one.'))
+    ffmpeg_bin = FFMPEG_PATH if os.path.exists(FFMPEG_PATH) else "ffmpeg"
+    print(f"[Clips] Buffering {channel} {channels.get(channel, '')} from {boxes[0]}")
+    return boxes[0], stream_url(boxes[0], channel), ffmpeg_bin
+
+def run_clip_loop():
+    """Follow the Roku TV (clips.roku) and keep the buffer on its antenna channel"""
+    misses = 0
+    while True:
+        roku = (config.get('clips', 'roku', '') or '').strip()
+        if roku:
+            try:
+                CLIPS.follow(clip_tv.roku_channel(roku))
+                misses = 0
+            except Exception:
+                misses += 1
+                if misses == 3:  # the TV is off or unreachable: let the tuner go
+                    CLIPS.follow(None)
+        try:
+            before = CLIPS.holding()
+            CLIPS.sync(_clip_tune)
+            if CLIPS.holding() != before:
+                mqtt_poke()
+        except Exception as e:
+            print(f"[Clips] {e}")
+        time.sleep(5)
+
+def make_clip(seconds=None):
+    """Start a clip. Returns (http_status, body)."""
+    try:
+        seconds = max(5, min(int(seconds or config.get('clips', 'seconds', 30) or 30),
+                             clip_tv.KEEP_SEGMENTS * clip_tv.SEGMENT_SECONDS))
+    except (TypeError, ValueError):
+        seconds = clip_tv.DEFAULT_SECONDS
+    ffmpeg_bin = FFMPEG_PATH if os.path.exists(FFMPEG_PATH) else "ffmpeg"
+    args, _ = live_video_args(ffmpeg_bin)
+    try:
+        channel = CLIPS.channel
+        path = CLIPS.clip(ffmpeg_bin, args, seconds, channels.get(channel or '', ''))
+    except clip_tv.ClipError as e:
+        return 409, {'error': str(e), 'speech': str(e)}
+    return 200, {'message': f"Clipping the last {seconds} seconds of {channel}.", 'speech': 'Clipped.',
+                 'file': os.path.basename(path), 'channel': channel}
+
+@app.route('/api/clips', methods=['POST'])
+def api_clip():
+    """Clip it. Body (optional): {"seconds": 30}."""
+    code, body = make_clip((request.get_json(silent=True) or {}).get('seconds'))
+    return jsonify(body), code
+
+@app.route('/api/clips/status')
+def api_clips_status():
+    return jsonify(CLIPS.status())
+
+@app.route('/api/clips/follow', methods=['POST'])
+def api_clips_follow():
+    """Tell LineDrive what the TV shows, for a TV that isn't a Roku: {"channel": "7.1"}, or
+    {"channel": null} when it's off or on something else."""
+    channel = (request.get_json(silent=True) or {}).get('channel')
+    CLIPS.follow(str(channel).replace('-', '.') if channel else None)
+    return jsonify(CLIPS.status())
+
 @app.route('/watch/<channel>.m3u')
 def watch_playlist(channel):
     """A one-channel playlist that VLC (or any player) opens straight from the tuner, nothing
@@ -5651,6 +5740,8 @@ def _restart_soon():
             if not ACTIVE_RECORDINGS:
                 break
             _t.sleep(1)
+    if CLIPS:
+        CLIPS.stop()
     LIVE.stop_all()  # its ffmpegs would otherwise hold tuners after the restart
     print("[Setup] Settings saved; restarting LineDrive")
     sys.stdout.flush()
@@ -6036,6 +6127,9 @@ def free_tuner(index):
         return 404, 'No such tuner'
     if not tuner['in_use']:
         return 200, 'That tuner is already free'
+    if tuner.get('live') and CLIPS and (tuner['box'], tuner['channel_number']) in CLIPS.holding():
+        CLIPS.give_way()
+        return 200, f"Paused the clip buffer on {tuner['channel_number']} {tuner['channel_name']}"
     if tuner.get('live'):
         for sid, session in list(LIVE.sessions.items()):
             if (session.box, session.channel) == (tuner['box'], tuner['channel_number']):
@@ -6091,12 +6185,29 @@ def mqtt_state():
         'last_failure': f"{failure['title']}: {failure['reason']}" if failure else None,
         'last_notice': NOTICES[-1]['message'] if NOTICES else None,
         'watching': [j.get('title') for j in scheduled_jobs if j.get('type') == 'watch' and j.get('status') == 'watching'],
+        'clip_buffer': _clip_buffer_label(),
+        'last_clip': _last_clip_label(),
     }
+
+def _clip_buffer_label():
+    st = CLIPS.status() if CLIPS else {}
+    if st.get('buffering'):
+        return f"{st['buffering']} {channels.get(st['buffering'], '')}".strip()
+    return st.get('problem') or 'Off'
+
+def _last_clip_label():
+    last = CLIPS.last_clip if CLIPS else None
+    if not last:
+        return None
+    return os.path.basename(last['path']) if last.get('path') else f"Failed: {last.get('error')}"
 
 def mqtt_command(name, arg):
     if name == 'stop':
         stop_event.set()
         print("[MQTT] Stop recording pressed in Home Assistant")
+    elif name == 'clip':
+        code, body = make_clip(arg)
+        print(f"[MQTT] Clip it pressed in Home Assistant: {body.get('message') or body.get('error')}")
     elif name == 'free_tuner' and arg is not None:
         code, message = free_tuner(int(arg))
         print(f"[MQTT] Free tuner {int(arg) + 1} pressed in Home Assistant: {message}")
@@ -6441,6 +6552,9 @@ if __name__=="__main__":
 
     # Live TV: stop players whose page has gone
     threading.Thread(target=run_live_reaper, daemon=True).start()
+
+    # "Clip it": keep the TV's antenna channel buffered
+    threading.Thread(target=run_clip_loop, daemon=True).start()
 
     # Home Assistant integration (if mqtt.host is configured)
     start_mqtt()
