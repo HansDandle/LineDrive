@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **"Clip it"**: the last 30 seconds of the antenna channel the TV is showing, saved as a 720p MP4 in `<recordings>/Clips`. While the TV is on an antenna channel (a Roku TV, set in `clips.roku`, is followed automatically; other TVs via `POST /api/clips/follow`), LineDrive keeps a rolling ~40-second buffer of the same channel from the HDHomeRun, copied without conversion, at a constant 50-100 MB. It holds one tuner and gives it back to recordings. Home Assistant gets a **Clip it** button and Clip buffer / Last clip sensors; `POST /api/clips` does the same.
 
+### Changed
+- A recording whose listing has no episode number or title is named with its start time (`Show - 2026-10-28 - 10-55 AM.mp4`), so several airings in a day can be told apart instead of being numbered `(2)`, `(3)` (#4). Files already recorded keep their names.
+- The `.nfo`'s air date is the episode's first broadcast when the guide gives it, with the recording's own date and time in `dateadded` (#4).
+
+### Fixed
+- **Security:** an IPTV playlist could make a recording land outside the recordings folder, by naming a channel like a path (`/some/folder/name` or `../name`) and having no guide listing for it. Such names are now cleaned like the guide's titles. Existing files couldn't be overwritten. Reported by Ugur Celik (ucsurf).
+- **Open folder** on the home page failed in Docker with "No such file or directory: 'explorer'". The button is now left out where there's no desktop to open the folder on, and uses the system's file manager on macOS and Linux desktops (#2).
+- Episodes numbered by year (`S1988E6963`) weren't recognized as already recorded from their file names, only from their `.nfo`.
+
 ## [4.2.5] - 2026-11-04
 
 ### Added

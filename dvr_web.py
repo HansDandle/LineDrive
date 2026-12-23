@@ -1397,7 +1397,7 @@ def recorded_episodes():
         for name in names:
             base, ext = os.path.splitext(name)
             if ext.lower() in ('.mp4', '.ts', '.mkv'):
-                m = re.search(r'\bS(\d{1,3})E(\d{1,4})\b', base, re.I)
+                m = re.search(r'\bS(\d{1,4})E(\d{1,5})\b', base, re.I)  # S1988E6963: daily shows number by year
                 if m:
                     index.add((show, 'se', int(m.group(1)), int(m.group(2))))
                 parts = base.split(' - ')
@@ -1590,6 +1590,7 @@ def recording_basename(prog, started):
     """Media-server-friendly name from a guide listing:
          Show - S51E01 - Episode Title        (season/episode known)
          Show - 2026-09-26 - Episode Title    (air-date form Jellyfin/Plex also match)
+         Show - 2026-09-26 - 10-29 PM         (nothing else to tell a day's airings apart)
          Movie Title (1976)"""
     title = _safe_name(prog.get('title'), 80) or 'Recording'
     episode = _safe_name(prog.get('episode_title'), 70)
@@ -1597,12 +1598,12 @@ def recording_basename(prog, started):
         year = str(prog.get('year') or '').strip()
         return f"{title} ({year})" if year.isdigit() else f"{title} - {started:%Y-%m-%d}"
     season, number = str(prog.get('season_number') or ''), str(prog.get('episode_number') or '')
-    if season.isdigit() and number.isdigit():
-        parts = [title, f"S{int(season):02d}E{int(number):02d}"]
-    else:
-        parts = [title, f"{started:%Y-%m-%d}"]
+    numbered = season.isdigit() and number.isdigit()
+    parts = [title, f"S{int(season):02d}E{int(number):02d}" if numbered else f"{started:%Y-%m-%d}"]
     if episode and episode.lower() != title.lower():
         parts.append(episode)
+    elif not numbered:
+        parts.append(f"{started:%I-%M %p}")
     return ' - '.join(parts)
 
 def _unique_path(directory, base, ext):
@@ -1624,7 +1625,10 @@ def write_nfo(video_path, prog, started):
                    ('episode', prog.get('episode_number'))]
     else:
         fields.append(('year', prog.get('year')))
-    fields += [('plot', prog.get('description')), ('aired', f"{started:%Y-%m-%d}"),
+    # First broadcast when the guide knows it (a rerun's isn't today); when it was recorded is dateadded
+    original = str(prog.get('original_air_date') or '')
+    aired = original if re.fullmatch(r'\d{4}-\d{2}-\d{2}', original) else f"{started:%Y-%m-%d}"
+    fields += [('plot', prog.get('description')), ('aired', aired), ('dateadded', f"{started:%Y-%m-%d %H:%M:%S}"),
                ('genre', prog.get('genre')), ('mpaa', prog.get('rating')),
                ('studio', prog.get('call_sign') or prog.get('channel'))]
     lines = [f"  <{k}>{escape(str(v))}</{k}>" for k, v in fields if v not in (None, '')]
