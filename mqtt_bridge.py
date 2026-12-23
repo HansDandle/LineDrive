@@ -2,7 +2,7 @@
 Home Assistant integration over MQTT auto-discovery.
 
 LineDrive announces a "LineDrive" device with sensors (status, now recording, next recording,
-tuners free, last failure) and buttons (stop recording, free tuner N). HA creates the entities
+tuners free, last failure, clip buffer, last clip) and buttons (clip it, stop recording, free tuner N). HA creates the entities
 itself; nothing to add to configuration.yaml.
 
 Config (config.json):
@@ -116,6 +116,12 @@ class MqttBridge:
                      value_template='{{ value_json.tuners_free }}', state_class='measurement'))
         self._config('sensor', 'last_failure', dict(state, name='Last failure', icon='mdi:alert-circle-outline',
                      value_template="{{ value_json.last_failure or 'None' }}"))
+        self._config('sensor', 'clip_buffer', dict(state, name='Clip buffer', icon='mdi:content-cut',
+                     value_template="{{ value_json.clip_buffer or 'Off' }}"))
+        self._config('sensor', 'last_clip', dict(state, name='Last clip', icon='mdi:movie-open-play',
+                     value_template="{{ value_json.last_clip or 'None' }}"))
+        self._config('button', 'clip', {'name': 'Clip it', 'icon': 'mdi:content-cut',
+                     'command_topic': f'{CMD_TOPIC}/clip'})
         self._config('button', 'stop_recording', {'name': 'Stop recording', 'icon': 'mdi:stop-circle',
                      'command_topic': f'{CMD_TOPIC}/stop'})
         for n in range(self.tuner_count):

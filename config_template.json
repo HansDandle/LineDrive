@@ -65,6 +65,12 @@
   },
   "iptv": [],
   "iptv_comment": "Optional IPTV playlists: [{\"name\": \"My provider\", \"m3u\": \"https://...\", \"max_streams\": 1, \"xmltv\": \"\", \"groups\": []}]. max_streams: channels the provider allows at once (each counts as a tuner). xmltv: the guide, if the playlist has no url-tvg. groups: only these group-title values.",
+  "clips": {
+    "roku": "",
+    "seconds": 30,
+    "folder": "",
+    "comment": "Optional. \"Clip it\": while the TV is on an antenna channel, LineDrive keeps the last ~40 seconds of the same channel from the HDHomeRun (about 50-100 MB, constant; holds one tuner, which recordings take back) and saves the last `seconds` as a 720p MP4 (5-10 MB) in `folder` (default <recordings>/Clips). roku: a Roku TV's IP address, which LineDrive asks for the channel it shows. Other TVs: POST {\"channel\": \"7.1\"} (or null) to /api/clips/follow. Clip with the 'Clip it' button in Home Assistant or POST /api/clips."
+  },
   "mqtt": {
     "host": "",
     "port": 1883,

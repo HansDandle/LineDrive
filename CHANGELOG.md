@@ -5,6 +5,11 @@ All notable changes to LineDrive will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **"Clip it"**: the last 30 seconds of the antenna channel the TV is showing, saved as a 720p MP4 in `<recordings>/Clips`. While the TV is on an antenna channel (a Roku TV, set in `clips.roku`, is followed automatically; other TVs via `POST /api/clips/follow`), LineDrive keeps a rolling ~40-second buffer of the same channel from the HDHomeRun, copied without conversion, at a constant 50-100 MB. It holds one tuner and gives it back to recordings. Home Assistant gets a **Clip it** button and Clip buffer / Last clip sensors; `POST /api/clips` does the same.
+
 ## [4.2.5] - 2026-11-04
 
 ### Added

@@ -33,7 +33,8 @@ plain-English questions ("when's the next basketball game?"), and recordings you
   - **Jellyfin:** new recordings appear seconds after they finish.
   - **Jellyseerr:** "download Dune" or "get season 2 of The Bear" sends a request to Radarr/Sonarr.
   - **Sonarr:** an episode LineDrive recorded is unmonitored in Sonarr, so it isn't downloaded too.
-  - **Home Assistant:** a LineDrive device with status, next recording, tuners free and last failure sensors, plus Stop and Free tuner buttons, via MQTT auto-discovery.
+  - **Home Assistant:** a LineDrive device with status, next recording, tuners free and last failure sensors, plus Stop, Free tuner and Clip it buttons, via MQTT auto-discovery.
+  - **"Clip it":** save the last 30 seconds of the antenna channel the TV is on (Roku TVs are followed automatically).
 
 | Guide | Fire TV mode | Ask LineDrive | Phone |
 |---|---|---|---|
@@ -186,6 +187,31 @@ With MQTT set up, LineDrive shows up as a device:
 | `sensor.linedrive_tuners_free` | |
 | `sensor.linedrive_last_failure` | handy as a notification trigger |
 | `button.linedrive_stop_recording`, `button.linedrive_free_tuner_N` | |
+| `button.linedrive_clip`, `sensor.linedrive_clip_buffer`, `sensor.linedrive_last_clip` | "Clip it" (below) |
+
+### "Clip it"
+
+Say "clip it" and the last 30 seconds of the antenna channel your TV is showing are saved as a 720p MP4 (5-10 MB) in `<recordings>/Clips`.
+
+While the TV is on an antenna channel, LineDrive tunes the HDHomeRun to the same channel and keeps a rolling buffer of the newest ~40 seconds, copied as it airs (no conversion, almost no CPU, about 50-100 MB of disk that never grows). It holds one tuner while the TV is on antenna: a recording that needs it takes it back, and the buffer starts again once a tuner is free. The clip can be a second or two off from the TV's picture.
+
+- **Roku TV:** set `clips.roku` to the TV's IP address. LineDrive asks it for the channel every 5 seconds.
+- **Other TVs:** have Home Assistant tell LineDrive the channel: `POST /api/clips/follow` with `{"channel": "7.1"}`, or `{"channel": null}` when the TV is off or on something else.
+
+A voice command in Home Assistant:
+
+```yaml
+- alias: Voice - clip it
+  triggers:
+    - trigger: conversation
+      command: ["clip it", "clip that", "save that clip"]
+  actions:
+    - action: button.press
+      target: {entity_id: button.linedrive_clip}
+    - set_conversation_response: Clipped.
+```
+
+Without MQTT: `POST /api/clips` (optional body `{"seconds": 20}`); `GET /api/clips/status` shows what's buffered and the last clip.
 
 ## Troubleshooting
 
@@ -224,6 +250,7 @@ The tests use a fixed week of real listings (`tests/fixtures/guide_sample.json`)
 | `encoders.py` | CPU and graphics card video encoders, with tests and fallback |
 | `tuners.py` | several HDHomeRun boxes as one pool of tuners |
 | `live.py` | live TV for the guide's player (HLS) |
+| `clips.py` | "clip it": rolling buffer of the TV's channel, and clips from it |
 | `epg_xmltv.py` | XMLTV guide import |
 | `iptv.py` | IPTV M3U playlists |
 | `mqtt_bridge.py` | Home Assistant integration |
