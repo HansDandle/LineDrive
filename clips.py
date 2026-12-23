@@ -27,7 +27,10 @@ KEEP_SEGMENTS = 22  # 44 s: a 30 s clip plus the moment it takes to say "clip it
 ROKU_PORT = 8060
 ANTENNA_APP = 'tvinput.dtv'  # a Roku TV's antenna input
 NUMBER = re.compile(r'<number>\s*([^<\s]+)\s*</number>')
-ACTIVE_APP = re.compile(r'<app[^>]*\bid="([^"]*)"')
+ACTIVE_APP = re.compile(r'<app\b[^>]*>')
+# Newer Roku TV firmware reports Live TV as a numbered app (id="779845") with
+# ui-location="tvinput.dtv"; older firmware uses id="tvinput.dtv".
+APP_ATTR = re.compile(r'\b(id|ui-location)="([^"]*)"')
 RETRY_SECONDS = 30  # after the buffer dies, wait this long before starting it again
 YIELD_SECONDS = 60  # after giving the tuner to a recording, don't take one again this soon
 
@@ -41,7 +44,7 @@ def roku_channel(address, get=requests.get):
     HDMI, off), or raises when the TV can't be reached."""
     base = f"http://{address}:{ROKU_PORT}" if ':' not in address else f"http://{address}"
     app = ACTIVE_APP.search(get(f"{base}/query/active-app", timeout=3).text or '')
-    if not app or app.group(1) != ANTENNA_APP:
+    if not app or ANTENNA_APP not in (v for _, v in APP_ATTR.findall(app.group(0))):
         return None
     m = NUMBER.search(get(f"{base}/query/tv-active-channel", timeout=3).text or '')
     return m.group(1).replace('-', '.') if m else None

@@ -72,6 +72,14 @@ def test_roku_on_antenna_gives_the_channel():
     assert clips.roku_channel("10.0.0.5", get=roku("tvinput.dtv", xml)) == "7.1"
 
 
+def test_roku_newer_firmware_reports_live_tv_as_a_numbered_app():
+    def get(url, timeout=None):
+        if url.endswith("/query/active-app"):
+            return Resp('<active-app><app id="779845" type="appl" ui-location="tvinput.dtv">Live TV</app></active-app>')
+        return Resp("<tv-channel><channel><number>7.1</number></channel></tv-channel>")
+    assert clips.roku_channel("10.0.0.5", get=get) == "7.1"
+
+
 def test_roku_on_an_app_or_hdmi_gives_none():
     assert clips.roku_channel("10.0.0.5", get=roku("12")) is None
     assert clips.roku_channel("10.0.0.5", get=roku("tvinput.hdmi1")) is None
