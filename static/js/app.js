@@ -343,12 +343,15 @@
 
   // ---- Settings / folder / downloads ----------------------------------------------
 
-  $('openFolderBtn').addEventListener('click', async () => {
-    try {
-      const j = await postJSON('/open_recordings_folder');
-      toast(j.status === 'ok' ? 'Opened on the LineDrive PC' : (j.error || 'Could not open folder'), j.status !== 'ok');
-    } catch (e) { toast('Could not open folder: ' + e.message, true); }
-  });
+  const openFolderBtn = $('openFolderBtn');  // left out where there's no desktop (Docker)
+  if (openFolderBtn) {
+    openFolderBtn.addEventListener('click', async () => {
+      try {
+        const j = await postJSON('/open_recordings_folder');
+        toast(j.status === 'ok' ? 'Opened on the LineDrive PC' : (j.error || 'Could not open folder'), j.status !== 'ok');
+      } catch (e) { toast('Could not open folder: ' + e.message, true); }
+    });
+  }
 
   const autoCatBtn = $('autoCategorizeBtn');
   if (autoCatBtn) {

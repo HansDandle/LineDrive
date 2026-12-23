@@ -5417,24 +5417,32 @@ def recurring_status():
     """Alias for /debug/recurring_status"""
     return debug_recurring_status()
 
+def folder_opener():
+    """What opens a folder in this computer's file manager: a function taking the path, or None where
+    there's no desktop to open it on (Docker, a server), so the home page leaves the button out"""
+    if IN_DOCKER:
+        return None
+    if hasattr(os, 'startfile'):
+        return os.startfile
+    if sys.platform == 'darwin':
+        command = 'open'
+    elif os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY'):
+        command = 'xdg-open'
+    else:
+        return None
+    return (lambda path: subprocess.Popen([command, path])) if shutil.which(command) else None
+
 @app.route('/open_recordings_folder', methods=['POST','GET'])
 def open_recordings_folder():
-    """Open the recordings folder (SAVE_DIR) in the system file explorer.
-
-    Windows: uses os.startfile or explorer.exe fallback.
-    Returns JSON status.
-    """
+    """Open the recordings folder (SAVE_DIR) in the system file manager. Returns JSON status."""
+    opener = folder_opener()
+    if not opener:
+        return jsonify({'status': 'error', 'error': f"LineDrive has no desktop to open it on. The recordings are in {SAVE_DIR}."}), 400
     try:
         path = SAVE_DIR
         if not os.path.exists(path):
             os.makedirs(path, exist_ok=True)
-        # Prefer native on Windows
-        if hasattr(os, 'startfile'):
-            os.startfile(path)
-        else:
-            # Fallback generic attempt (Windows explorer)
-            import subprocess
-            subprocess.Popen(['explorer', path])
+        opener(path)
         return jsonify({'status':'ok','opened': path})
     except Exception as e:
         return jsonify({'status':'error','error': str(e)}), 500
@@ -6052,6 +6060,7 @@ def index():
                          channels={n: name for n, name in channels.items() if n not in hidden},
                          days=days_list,
                          torrent_enabled=torrent_enabled,
+                         can_open_folder=folder_opener() is not None,
                          cache_bust=cache_bust)
 
 @app.route("/api/status")

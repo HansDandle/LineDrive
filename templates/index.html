@@ -92,7 +92,7 @@
         <section class="card area-recent">
             <div class="card-head">
                 <h2>Recently recorded</h2>
-                <button type="button" id="openFolderBtn" class="btn btn-quiet btn-sm" title="Opens the folder on the LineDrive PC">Open folder</button>
+                {% if can_open_folder %}<button type="button" id="openFolderBtn" class="btn btn-quiet btn-sm" title="Opens the folder on the LineDrive PC">Open folder</button>{% endif %}
             </div>
             <ul id="recentList" class="recent"><li class="muted">Loading…</li></ul>
         </section>
