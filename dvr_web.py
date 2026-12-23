@@ -1755,7 +1755,9 @@ def record_channel(channel_key, duration_min, crf=23, preset="fast", record_form
     ext = ".mp4" if record_format=="mp4" else ".ts"
     # Name the file after what the guide says is on this channel
     prog = program_on_air(channel_key, program_time or started)
-    base = recording_basename(prog, started) if prog else f"{chname}_{now}"
+    # The channel's name can come from an IPTV playlist, so it's cleaned like the guide's titles are:
+    # as is, "/etc/x" or "../x" would put the file outside the recordings folder
+    base = recording_basename(prog, started) if prog else f"{_safe_name(chname, 80) or 'Recording'}_{now}"
     folder = recording_folder(prog)
     os.makedirs(folder, exist_ok=True)
     filepath = _unique_path(folder, base, ext)

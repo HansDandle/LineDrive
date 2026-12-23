@@ -1,6 +1,8 @@
 import os
 from datetime import datetime
 
+import pytest
+
 STARTED = datetime(2026, 9, 26, 22, 29)
 
 
@@ -40,6 +42,40 @@ def test_already_recorded_matches_number_or_title(dvr):
 def test_unique_path_never_overwrites(dvr, tmp_path):
     open(tmp_path / "Show.mp4", "w").close()
     assert dvr._unique_path(str(tmp_path), "Show", ".mp4").endswith("Show (2).mp4")
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("{outside}/proof", None),              # an absolute path
+    ("../../proof", "..-..-proof"),
+    ("..\\..\\proof", "..-..-proof"),
+    ("C:\\Windows\\proof", "C-Windows-proof"),
+    ("..", "Recording"),                    # nothing usable left
+    ("KVUE HD", "KVUE HD"),
+])
+def test_channel_name_cannot_leave_the_recordings_folder(dvr, monkeypatch, tmp_path, name, expected):
+    # An IPTV playlist names its channels, and with no guide listing that name becomes the file's
+    root, outside = tmp_path / "a" / "b" / "recordings", tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setattr(dvr, "SAVE_DIR", str(root))
+    monkeypatch.setitem(dvr.channels, "1001", name.format(outside=outside.as_posix()))
+    monkeypatch.setattr(dvr, "program_on_air", lambda *a: None)
+    monkeypatch.setattr(dvr, "boxes_for", lambda ch: ["iptv:Provider"])
+    for quiet in ("_save_active", "mqtt_poke", "ledger_add", "notify_jellyfin", "queue_comskip"):
+        monkeypatch.setattr(dvr, quiet, lambda *a: None)
+    written = []
+
+    def write(*args):
+        written.append(args[6])
+        with open(args[6], "wb") as f:
+            f.write(b"media")
+
+    monkeypatch.setattr(dvr, "_record_to_file", write)
+    dvr.record_channel("1001", 1, started_at="2026-12-21T12:00:00")
+    assert len(written) == 1
+    assert os.path.realpath(os.path.dirname(written[0])) == os.path.realpath(root / "Other")
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == list((root / "Other").iterdir())
+    if expected:
+        assert os.path.basename(written[0]).startswith(expected + "_2026-12-21_12-00.")
 
 
 def test_lavfi_escape(dvr):
