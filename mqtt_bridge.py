@@ -2,8 +2,9 @@
 Home Assistant integration over MQTT auto-discovery.
 
 LineDrive announces a "LineDrive" device with sensors (status, now recording, next recording,
-tuners free, last failure, clip buffer, last clip) and buttons (clip it, stop recording, free tuner N). HA creates the entities
-itself; nothing to add to configuration.yaml.
+tuners free, last failure) and buttons (stop recording, free tuner N), plus a clip it button and clip
+buffer / last clip sensors when "clip it" is turned on. HA creates the entities itself; nothing to add
+to configuration.yaml.
 
 Config (config.json):
     "mqtt": {"host": "mosquitto", "port": 1883, "username": "", "password": "",
@@ -20,10 +21,12 @@ CMD_TOPIC = f'{BASE}/cmd'
 
 
 class MqttBridge:
-    def __init__(self, cfg, get_state, on_command, tuner_count=2, version=''):
-        """get_state() -> dict published to STATE_TOPIC; on_command(name, arg) handles button presses"""
+    def __init__(self, cfg, get_state, on_command, tuner_count=2, version='', clips=False):
+        """get_state() -> dict published to STATE_TOPIC; on_command(name, arg) handles button presses.
+        clips: "clip it" is turned on, so announce its button and sensors"""
         import paho.mqtt.client as mqtt
         self.cfg = cfg
+        self.clips = clips
         self.get_state = get_state
         self.on_command = on_command
         self.tuner_count = tuner_count
@@ -98,6 +101,10 @@ class MqttBridge:
         self.client.publish(f'{self.prefix}/{component}/linedrive/{object_id}/config',
                             json.dumps(payload), retain=True)
 
+    def _remove(self, component, object_id):
+        """Take an entity announced earlier back out of Home Assistant (an empty retained config)"""
+        self.client.publish(f'{self.prefix}/{component}/linedrive/{object_id}/config', '', retain=True)
+
     def _announce(self):
         state = {'state_topic': STATE_TOPIC}
         self._config('sensor', 'status', dict(state, name='Status', icon='mdi:record-rec',
@@ -116,12 +123,17 @@ class MqttBridge:
                      value_template='{{ value_json.tuners_free }}', state_class='measurement'))
         self._config('sensor', 'last_failure', dict(state, name='Last failure', icon='mdi:alert-circle-outline',
                      value_template="{{ value_json.last_failure or 'None' }}"))
-        self._config('sensor', 'clip_buffer', dict(state, name='Clip buffer', icon='mdi:content-cut',
-                     value_template="{{ value_json.clip_buffer or 'Off' }}"))
-        self._config('sensor', 'last_clip', dict(state, name='Last clip', icon='mdi:movie-open-play',
-                     value_template="{{ value_json.last_clip or 'None' }}"))
-        self._config('button', 'clip', {'name': 'Clip it', 'icon': 'mdi:content-cut',
-                     'command_topic': f'{CMD_TOPIC}/clip'})
+        if self.clips:
+            self._config('sensor', 'clip_buffer', dict(state, name='Clip buffer', icon='mdi:content-cut',
+                         value_template="{{ value_json.clip_buffer or 'Off' }}"))
+            self._config('sensor', 'last_clip', dict(state, name='Last clip', icon='mdi:movie-open-play',
+                         value_template="{{ value_json.last_clip or 'None' }}"))
+            self._config('button', 'clip', {'name': 'Clip it', 'icon': 'mdi:content-cut',
+                         'command_topic': f'{CMD_TOPIC}/clip'})
+        else:  # 4.3.0 announced them to everyone
+            self._remove('sensor', 'clip_buffer')
+            self._remove('sensor', 'last_clip')
+            self._remove('button', 'clip')
         self._config('button', 'stop_recording', {'name': 'Stop recording', 'icon': 'mdi:stop-circle',
                      'command_topic': f'{CMD_TOPIC}/stop'})
         for n in range(self.tuner_count):

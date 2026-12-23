@@ -7,10 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3.1] - 2026-12-23
+
+**"Clip it", new in 4.3.0, is optional and off by default.** If you don't turn it on, nothing is buffered or saved and no tuner is used.
+
+### Added
+- **Settings → Clip it** turns it on or off, with a box for a Roku TV's address and a **Test** button, so there's no `config.json` to edit. If you had already set it up in 4.3.0, it stays on.
+- **Clip length** (`clips.seconds`) can be any whole number of seconds from 1 to 100, and clips now come out at that length instead of rounded up to the next 2 seconds. The buffer is sized to match: about 50-100 MB for 30-second clips, up to about 300 MB for 100.
+
+### Changed
+- Home Assistant gets the **Clip it** button and the Clip buffer / Last clip sensors only while it's turned on. 4.3.0 added them for everyone; where it's off, they're removed.
+
 ## [4.3.0] - 2026-12-23
 
 ### Added
-- **"Clip it"**: the last 30 seconds of the antenna channel the TV is showing, saved as a 720p MP4 in `<recordings>/Clips`. While the TV is on an antenna channel (a Roku TV, set in `clips.roku`, is followed automatically; other TVs via `POST /api/clips/follow`), LineDrive keeps a rolling ~40-second buffer of the same channel from the HDHomeRun, copied without conversion, at a constant 50-100 MB. It holds one tuner and gives it back to recordings. Home Assistant gets a **Clip it** button and Clip buffer / Last clip sensors; `POST /api/clips` does the same.
+- **"Clip it"** (optional, off unless you set it up): the last 30 seconds of the antenna channel the TV is showing, saved as a 720p MP4 in `<recordings>/Clips`. While the TV is on an antenna channel (a Roku TV, set in `clips.roku`, is followed automatically; other TVs via `POST /api/clips/follow`), LineDrive keeps a rolling ~40-second buffer of the same channel from the HDHomeRun, copied without conversion, at a constant 50-100 MB. It holds one tuner and gives it back to recordings. Home Assistant gets a **Clip it** button and Clip buffer / Last clip sensors; `POST /api/clips` does the same.
 
 ### Changed
 - A recording whose listing has no episode number or title is named with its start time (`Show - 2026-10-28 - 10-55 AM.mp4`), so several airings in a day can be told apart instead of being numbered `(2)`, `(3)` (#4). Files already recorded keep their names.

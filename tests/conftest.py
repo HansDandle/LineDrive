@@ -24,5 +24,7 @@ def dvr(tmp_path_factory):
     work = tmp_path_factory.mktemp("linedrive")
     os.environ["LINEDRIVE_RECORDINGS"] = str(work / "recordings")
     os.chdir(work)
+    # Found before the config.json beside dvr_web.py, so tests never read or save a developer's own
+    (work / "config.json").write_text("{}", encoding="utf-8")
     import dvr_web
     return dvr_web

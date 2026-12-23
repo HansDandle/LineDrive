@@ -33,8 +33,8 @@ plain-English questions ("when's the next basketball game?"), and recordings you
   - **Jellyfin:** new recordings appear seconds after they finish.
   - **Jellyseerr:** "download Dune" or "get season 2 of The Bear" sends a request to Radarr/Sonarr.
   - **Sonarr:** an episode LineDrive recorded is unmonitored in Sonarr, so it isn't downloaded too.
-  - **Home Assistant:** a LineDrive device with status, next recording, tuners free and last failure sensors, plus Stop, Free tuner and Clip it buttons, via MQTT auto-discovery.
-  - **"Clip it":** save the last 30 seconds of the antenna channel the TV is on (Roku TVs are followed automatically).
+  - **Home Assistant:** a LineDrive device with status, next recording, tuners free and last failure sensors, plus Stop and Free tuner buttons, via MQTT auto-discovery.
+  - **"Clip it"** (off unless you turn it on): save the last 30 seconds, or 1 to 100, of the antenna channel the TV is on.
 
 | Guide | Fire TV mode | Ask LineDrive | Phone |
 |---|---|---|---|
@@ -129,6 +129,7 @@ Everything is on the **Settings** page (gear icon). It writes `config.json` in t
 | Time zone | Leave on "this computer's". In Docker, set `TZ`. |
 | Recordings folder | `/recordings` in Docker. |
 | Stations | Tick **Out of market** for another city's stations your antenna also receives, **Hide** to leave a station out of the guide. Saved as you tick. |
+| Clip it | Off by default. Saves the last 1 to 100 seconds of live TV when you ask. See ["Clip it"](#clip-it). |
 | Jellyfin | URL + API key (Dashboard → API Keys). Set *Recordings folder as Jellyfin sees it* to the path the recordings are mounted at inside Jellyfin. |
 | Jellyseerr | URL + API key (Settings → General). |
 | Sonarr | URL + API key (Settings → General). After an episode records, LineDrive unmonitors it in Sonarr. Only that episode's monitored flag changes; Sonarr doesn't need to see the recordings folder. Movies and sports are skipped. |
@@ -187,16 +188,18 @@ With MQTT set up, LineDrive shows up as a device:
 | `sensor.linedrive_tuners_free` | |
 | `sensor.linedrive_last_failure` | handy as a notification trigger |
 | `button.linedrive_stop_recording`, `button.linedrive_free_tuner_N` | |
-| `button.linedrive_clip`, `sensor.linedrive_clip_buffer`, `sensor.linedrive_last_clip` | "Clip it" (below) |
+| `button.linedrive_clip`, `sensor.linedrive_clip_buffer`, `sensor.linedrive_last_clip` | only with "Clip it" turned on (below) |
 
 ### "Clip it"
 
-Say "clip it" and the last 30 seconds of the antenna channel your TV is showing are saved as a 720p MP4 (5-10 MB) in `<recordings>/Clips`.
+**Optional, and off by default.** Until you turn it on, nothing is buffered or saved, no tuner is used, and Home Assistant doesn't show its button or sensors.
 
-While the TV is on an antenna channel, LineDrive tunes the HDHomeRun to the same channel and keeps a rolling buffer of the newest ~40 seconds, copied as it airs (no conversion, almost no CPU, about 50-100 MB of disk that never grows). It holds one tuner while the TV is on antenna: a recording that needs it takes it back, and the buffer starts again once a tuner is free. The clip can be a second or two off from the TV's picture.
+Turn it on under **Settings → Clip it**. Then say "clip it" (or press the button in Home Assistant), and the last 30 seconds of the antenna channel your TV is showing are saved as a 720p MP4 (5-10 MB) in `<recordings>/Clips`. **Clip length** can be any whole number of seconds from 1 to 100. Clips stay until you delete them.
 
-- **Roku TV:** set `clips.roku` to the TV's IP address. LineDrive asks it for the channel every 5 seconds.
-- **Other TVs:** have Home Assistant tell LineDrive the channel: `POST /api/clips/follow` with `{"channel": "7.1"}`, or `{"channel": null}` when the TV is off or on something else.
+While the TV is on an antenna channel, LineDrive tunes the HDHomeRun to the same channel and keeps a rolling buffer a little longer than your clips, copied as it airs (no conversion, almost no CPU). Its size on disk stays the same however long it runs: about 50-100 MB for 30-second clips, up to about 300 MB for 100. It is rewritten the whole time, though (4-9 GB an hour), which is worth knowing if the config folder is on an SD card. It holds one tuner while the TV is on antenna: a recording that needs it takes it back, and the buffer starts again once a tuner is free. The clip can be a second or two off from the TV's picture.
+
+- **Roku TV:** enter the TV's IP address in Settings and press **Test**. LineDrive asks it for the channel every 5 seconds.
+- **Other TVs:** leave the address empty and have Home Assistant tell LineDrive the channel: `POST /api/clips/follow` with `{"channel": "7.1"}`, or `{"channel": null}` when the TV is off or on something else.
 
 A voice command in Home Assistant:
 
@@ -211,7 +214,7 @@ A voice command in Home Assistant:
     - set_conversation_response: Clipped.
 ```
 
-Without MQTT: `POST /api/clips` (optional body `{"seconds": 20}`); `GET /api/clips/status` shows what's buffered and the last clip.
+Without MQTT: `POST /api/clips` (optional body `{"seconds": 20}`, for one clip of another length, up to about 14 seconds over your setting); `GET /api/clips/status` shows what's buffered and the last clip.
 
 ## Troubleshooting
 

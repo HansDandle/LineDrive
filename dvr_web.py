@@ -5112,8 +5112,19 @@ def run_live_reaper():
         except Exception as e:
             print(f"[Live] {e}")
 
-# ---- "Clip it": the last 30 seconds of what the TV shows -----------------------------------------
+# ---- "Clip it": the last seconds of what the TV shows (optional, off by default) ------------------
 import clips as clip_tv
+
+CLIPS_OFF = "Clip it is turned off. It can be turned on in LineDrive's Settings."
+
+def clips_enabled():
+    """Config clips.enabled, set on the Settings page. Until it's chosen there (null), it's on only
+    for those who had already set it up with a Roku TV's address."""
+    chosen = config.get('clips', 'enabled', None)
+    return chosen if isinstance(chosen, bool) else bool((config.get('clips', 'roku', '') or '').strip())
+
+def clips_seconds():
+    return clip_tv.clip_seconds(config.get('clips', 'seconds', None))
 
 def clips_folder():
     return os.path.expanduser(config.get('clips', 'folder', '') or os.path.join(SAVE_DIR, 'Clips'))
@@ -5121,7 +5132,8 @@ def clips_folder():
 def _clip_saved(info):
     mqtt_poke()
 
-CLIPS = clip_tv.ClipBuffer(os.path.join(DATA_DIR, 'clipbuffer'), clips_folder(), on_saved=_clip_saved)
+CLIPS = clip_tv.ClipBuffer(os.path.join(DATA_DIR, 'clipbuffer'), clips_folder(), on_saved=_clip_saved,
+                           seconds=clips_seconds())
 
 def _clip_tune(channel):
     """(box, stream url, ffmpeg) for the clip buffer, or ClipError. Antenna boxes only, and only
@@ -5143,7 +5155,9 @@ def run_clip_loop():
     misses = 0
     while True:
         roku = (config.get('clips', 'roku', '') or '').strip()
-        if roku:
+        if not clips_enabled():
+            CLIPS.follow(None)
+        elif roku:
             try:
                 CLIPS.follow(clip_tv.roku_channel(roku))
                 misses = 0
@@ -5161,12 +5175,12 @@ def run_clip_loop():
         time.sleep(5)
 
 def make_clip(seconds=None):
-    """Start a clip. Returns (http_status, body)."""
-    try:
-        seconds = max(5, min(int(seconds or config.get('clips', 'seconds', 30) or 30),
-                             clip_tv.KEEP_SEGMENTS * clip_tv.SEGMENT_SECONDS))
-    except (TypeError, ValueError):
-        seconds = clip_tv.DEFAULT_SECONDS
+    """Start a clip. seconds: this one's length, up to what the buffer holds (default clips.seconds).
+    Returns (http_status, body)."""
+    if not clips_enabled():
+        return 409, {'error': CLIPS_OFF, 'speech': CLIPS_OFF}
+    seconds = min(clip_tv.clip_seconds(seconds, CLIPS.seconds),
+                  clip_tv.keep_segments(CLIPS.seconds) * clip_tv.SEGMENT_SECONDS)
     ffmpeg_bin = FFMPEG_PATH if os.path.exists(FFMPEG_PATH) else "ffmpeg"
     args, _ = live_video_args(ffmpeg_bin)
     try:
@@ -5174,7 +5188,7 @@ def make_clip(seconds=None):
         path = CLIPS.clip(ffmpeg_bin, args, seconds, channels.get(channel or '', ''))
     except clip_tv.ClipError as e:
         return 409, {'error': str(e), 'speech': str(e)}
-    return 200, {'message': f"Clipping the last {seconds} seconds of {channel}.", 'speech': 'Clipped.',
+    return 200, {'message': f"Clipping the last {seconds} second{'' if seconds == 1 else 's'} of {channel}.", 'speech': 'Clipped.',
                  'file': os.path.basename(path), 'channel': channel}
 
 @app.route('/api/clips', methods=['POST'])
@@ -5185,13 +5199,23 @@ def api_clip():
 
 @app.route('/api/clips/status')
 def api_clips_status():
-    return jsonify(CLIPS.status())
+    return jsonify(dict(CLIPS.status(), enabled=clips_enabled(), clip_seconds=CLIPS.seconds))
 
 @app.route('/api/clips/follow', methods=['POST'])
 def api_clips_follow():
     """Tell LineDrive what the TV shows, for a TV that isn't a Roku: {"channel": "7.1"}, or
     {"channel": null} when it's off or on something else."""
     channel = (request.get_json(silent=True) or {}).get('channel')
+    if channel and not clips_enabled():
+        if config.get('clips', 'enabled', None) is not None:
+            return jsonify({'error': CLIPS_OFF}), 409
+        # Set up for 4.3.0, which had no switch: sending channels here was how it was turned on
+        config.set('clips', 'enabled', True)
+        config.save_config()
+        print("[Clips] Turned on: something is sending LineDrive the TV's channel")
+        if MQTT_BRIDGE:
+            MQTT_BRIDGE.clips = True
+            MQTT_BRIDGE._announce()
     CLIPS.follow(str(channel).replace('-', '.') if channel else None)
     return jsonify(CLIPS.status())
 
@@ -5477,6 +5501,7 @@ def setup_page():
         'comskip_mode': config.get('recording', 'comskip_mode', 'chapters') or 'chapters',
         'recycle_days': recycle_days(),
         'encoder': config.get('recording', 'encoder', 'cpu') or 'cpu',
+        'clips': {'enabled': clips_enabled(), 'roku': config.get('clips', 'roku', '') or '', 'seconds': clips_seconds()},
     }
     return render_template('setup.html', settings=settings, first_run=not config.is_configured(),
                            comskip_available=bool(comskip_bin()), encoder_choices=list(encoders.ENCODERS.items()),
@@ -5613,6 +5638,16 @@ def api_setup_test():
             message += (f" Graphics encoders that work: {', '.join(working)}." if working
                         else " No graphics card encoder works here, so recordings use the CPU.")
             return jsonify({'ok': ok, 'message': message})
+        if kind == 'clips':
+            roku = roku_address(data.get('roku'))
+            if not roku:
+                return jsonify({'ok': False, 'message': "Enter the Roku TV's IP address first."})
+            try:
+                channel = clip_tv.roku_channel(roku)
+            except requests.RequestException:
+                return jsonify({'ok': False, 'message': f"No answer from a Roku at {roku}. Check the address and that the TV is on."})
+            return jsonify({'ok': True, 'message': f"Found the TV. It's on antenna channel {channel}." if channel
+                            else "Found the TV. It isn't on an antenna channel right now."})
         if kind == 'sonarr':
             info = sonarr.Sonarr(data['url'], data.get('api_key', '')).status()
             return jsonify({'ok': True, 'message': f"Connected to Sonarr {info.get('version')}"})
@@ -5699,6 +5734,14 @@ def api_setup_save():
     c.setdefault('guide', {})['distant_channels'] = [str(m) for m in data.get('distant_channels', []) if str(m).isdigit()]
     if 'hidden_channels' in data:
         c['guide']['hidden_channels'] = [str(n) for n in data['hidden_channels'] if str(n).strip()]
+    if isinstance(data.get('clips'), dict):
+        clip = c.setdefault('clips', {})
+        if isinstance(data['clips'].get('enabled'), bool):
+            clip['enabled'] = data['clips']['enabled']
+        if 'roku' in data['clips']:
+            clip['roku'] = roku_address(data['clips']['roku'])
+        if 'seconds' in data['clips']:
+            clip['seconds'] = clip_tv.clip_seconds(data['clips']['seconds'])
     old_iptv = iptv_guide_sources()
     if isinstance(data.get('iptv'), list):
         old = {s.get('m3u'): s for s in c.get('iptv') or [] if isinstance(s, dict)}
@@ -5734,6 +5777,10 @@ def api_setup_save():
             pass
     threading.Thread(target=_restart_soon, daemon=True).start()
     return jsonify({'message': 'Saved. LineDrive is restarting to apply the settings...'})
+
+def roku_address(text):
+    """A Roku TV's address as typed or pasted ("http://192.168.1.20:8060/" -> "192.168.1.20:8060")"""
+    return re.sub(r'^\w+://', '', str(text or '').strip()).split('/')[0].strip()
 
 def iptv_guide_sources():
     """The IPTV playlists and guides set up, to tell when they've changed"""
@@ -6243,7 +6290,8 @@ def start_mqtt():
         print("[MQTT] paho-mqtt isn't installed; Home Assistant integration is off (pip install paho-mqtt)")
         return
     tuners = [t for t in tuner_details() or [] if not iptv.is_iptv(t['box'])]
-    MQTT_BRIDGE = MqttBridge(cfg, mqtt_state, mqtt_command, tuner_count=len(tuners) or 2, version=__version__)
+    MQTT_BRIDGE = MqttBridge(cfg, mqtt_state, mqtt_command, tuner_count=len(tuners) or 2, version=__version__,
+                             clips=clips_enabled())
     MQTT_BRIDGE.start()
     print(f"[MQTT] Home Assistant integration on ({cfg['host']}:{cfg.get('port', 1883)})")
 

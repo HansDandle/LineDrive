@@ -146,6 +146,28 @@
                 {% endif %}
             </section>
 
+            <!-- Clip it -->
+            <section class="card">
+                <h2>Clip it <span class="muted small">(optional)</span></h2>
+                <div class="field">
+                    <label class="check"><input type="checkbox" id="clipsOn"{% if settings.clips.enabled %} checked{% endif %} /><span>Let me save the last moments of live TV</span></label>
+                    <p class="field-note">Something good just happened? Press <strong>Clip it</strong> in Home Assistant and the last seconds of the antenna channel your TV is on are saved to <code>Clips</code> in your recordings. While this is off, nothing is buffered or saved and no tuner is used.</p>
+                </div>
+                <div class="field">
+                    <label for="clipsRoku">Roku TV's address</label>
+                    <div class="inline">
+                        <input type="text" id="clipsRoku" value="{{ settings.clips.roku }}" placeholder="192.168.1.20" />
+                        <button type="button" class="btn test-btn" data-kind="clips">Test</button>
+                    </div>
+                    <p class="field-note" data-result="clips">On the TV: Settings → Network → About. LineDrive asks it which channel it's on. For another kind of TV, leave this empty and have Home Assistant send the channel; see the README.</p>
+                </div>
+                <div class="field">
+                    <label for="clipsSeconds">Clip length</label>
+                    <div class="with-suffix"><input type="number" id="clipsSeconds" value="{{ settings.clips.seconds }}" min="1" max="100" step="1" inputmode="numeric" /><span>seconds</span></div>
+                    <p class="field-note">1 to 100. While the TV is on an antenna channel, LineDrive uses a free tuner (recordings take it back) and keeps writing the newest moments to disk, deleting the old ones as it goes. That takes a fixed 50–100 MB for 30-second clips, up to about 300 MB for 100. Saved clips are about 5–10 MB per 30 seconds and stay until you delete them.</p>
+                </div>
+            </section>
+
             <!-- Optional integrations -->
             <section class="card">
                 <h2>Integrations <span class="muted small">(optional)</span></h2>

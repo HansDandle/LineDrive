@@ -1,11 +1,13 @@
 """
-"Clip it": save the last 30 seconds of the antenna channel the TV is showing.
+"Clip it": save the last 30 seconds (or 1 to 100, clips.seconds) of the antenna channel the TV is
+showing. Optional, and off until it's turned on in Settings (clips.enabled).
 
 While the TV is on an antenna channel, LineDrive tunes the HDHomeRun to the same channel and keeps
 a rolling buffer of it: the broadcast copied as it airs (nothing converted, almost no CPU) into
 2-second pieces, of which ffmpeg keeps only the newest. The buffer stays the same size however long
-it runs (about 50-100 MB at a broadcast's 8-19 Mbps). A clip copies the newest pieces out at once,
-then joins and shrinks them to a 720p MP4 (5-10 MB for 30 seconds) in <recordings>/Clips.
+it runs (about 50-100 MB for 30-second clips at a broadcast's 8-19 Mbps, up to 300 MB for 100). A
+clip copies the newest pieces out at once, then joins, trims and shrinks them to a 720p MP4 (5-10 MB
+for 30 seconds) in <recordings>/Clips.
 
 What the TV is showing comes from a Roku TV (clips.roku: its address; LineDrive asks it every few
 seconds), or from whatever calls follow() (POST /api/clips/follow from Home Assistant). The buffer
@@ -23,7 +25,8 @@ import requests
 
 SEGMENT_SECONDS = 2
 DEFAULT_SECONDS = 30
-KEEP_SEGMENTS = 22  # 44 s: a 30 s clip plus the moment it takes to say "clip it"
+MIN_SECONDS, MAX_SECONDS = 1, 100
+SPARE_SECONDS = 14  # kept beyond the clip's length, so its first pieces aren't deleted while they're copied
 ROKU_PORT = 8060
 ANTENNA_APP = 'tvinput.dtv'  # a Roku TV's antenna input
 NUMBER = re.compile(r'<number>\s*([^<\s]+)\s*</number>')
@@ -37,6 +40,19 @@ YIELD_SECONDS = 60  # after giving the tuner to a recording, don't take one agai
 
 class ClipError(Exception):
     pass
+
+
+def clip_seconds(value, default=DEFAULT_SECONDS):
+    """A clip length as a whole number from 1 to 100; `default` when it isn't a number"""
+    try:
+        return max(MIN_SECONDS, min(MAX_SECONDS, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def keep_segments(seconds):
+    """How many pieces the buffer keeps for clips of this length"""
+    return -(-(seconds + SPARE_SECONDS) // SEGMENT_SECONDS)
 
 
 def roku_channel(address, get=requests.get):
@@ -88,10 +104,13 @@ def clip_name(when, channel, name=''):
 
 
 class ClipBuffer:
-    def __init__(self, root, clips_dir, popen=subprocess.Popen, clock=time.time, on_saved=None):
+    def __init__(self, root, clips_dir, popen=subprocess.Popen, clock=time.time, on_saved=None,
+                 seconds=DEFAULT_SECONDS):
         """root: a folder for the rolling buffer, emptied now. clips_dir: where clips are saved.
-        on_saved(last_clip): called when a clip is written, or fails."""
+        on_saved(last_clip): called when a clip is written, or fails. seconds: the longest clip the
+        buffer has to hold."""
         self.root, self.clips_dir = root, clips_dir
+        self.seconds = seconds
         self.popen, self.clock = popen, clock
         self.on_saved = on_saved or (lambda info: None)
         self.lock = threading.RLock()
@@ -111,11 +130,11 @@ class ClipBuffer:
         return os.path.join(self.root, 'index.m3u8')
 
     @staticmethod
-    def command(ffmpeg, url, folder):
+    def command(ffmpeg, url, folder, seconds=DEFAULT_SECONDS):
         """Copy the broadcast as it airs (no conversion) into an HLS playlist of the newest pieces"""
         return [ffmpeg, '-hide_banner', '-loglevel', 'error', '-i', url,
                 '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy',
-                '-f', 'hls', '-hls_time', str(SEGMENT_SECONDS), '-hls_list_size', str(KEEP_SEGMENTS),
+                '-f', 'hls', '-hls_time', str(SEGMENT_SECONDS), '-hls_list_size', str(keep_segments(seconds)),
                 '-hls_flags', 'delete_segments', '-hls_delete_threshold', '2',
                 '-hls_segment_filename', os.path.join(folder, 'seg%06d.ts'),
                 os.path.join(folder, 'index.m3u8')]
@@ -137,7 +156,7 @@ class ClipBuffer:
             shutil.rmtree(self.root, ignore_errors=True)
             os.makedirs(self.root, exist_ok=True)
             self.tail = []
-            self.proc = self.popen(self.command(ffmpeg, url, self.root), stdin=subprocess.DEVNULL,
+            self.proc = self.popen(self.command(ffmpeg, url, self.root, self.seconds), stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             threading.Thread(target=self._read_errors, args=(self.proc,), daemon=True).start()
             self.channel, self.box, self.started = str(channel), box, self.clock()
@@ -214,7 +233,8 @@ class ClipBuffer:
             if not self.running():
                 raise ClipError(self.problem or "Nothing to clip: the TV isn't on an antenna channel.")
             channel = self.channel
-            picked, total = newest(segments(self.playlist), seconds)
+            pieces = segments(self.playlist)
+            picked, _ = newest(pieces, seconds)
             if not picked:
                 raise ClipError("The buffer is just starting; try again in a few seconds.")
             when = datetime.now()
@@ -230,23 +250,30 @@ class ClipBuffer:
         if not copied:
             shutil.rmtree(work, ignore_errors=True)
             raise ClipError("Couldn't copy the buffer; try again.")
+        total = sum(length for length, piece in pieces if piece in copied)
         os.makedirs(self.clips_dir, exist_ok=True)
         path = os.path.join(self.clips_dir, clip_name(when, channel, name))
-        job = threading.Thread(target=self._make, args=(ffmpeg, video_args, work, copied, path, channel, total, when),
-                               daemon=True)
+        job = threading.Thread(target=self._make, daemon=True,
+                               args=(ffmpeg, video_args, work, copied, path, channel, min(total, seconds), when,
+                                     max(0.0, total - seconds)))
         job.start()
         if wait:
             job.join()
         return path
 
-    def _make(self, ffmpeg, video_args, work, pieces, path, channel, seconds, when):
-        listing = os.path.join(work, 'list.txt')
-        with open(listing, 'w', encoding='utf-8') as f:
-            f.writelines(f"file '{p}'\n" for p in pieces)
-        cmd = [ffmpeg, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0',
-               '-i', listing, '-map', '0:v:0', '-map', '0:a:0?'] + list(video_args) + [
+    def _make(self, ffmpeg, video_args, work, pieces, path, channel, seconds, when, skip=0.0):
+        """skip: seconds to leave off the start, since whole pieces rarely add up to the clip's length"""
+        # The pieces are one broadcast stream cut up, so they join byte for byte. ffmpeg's concat
+        # would retime each piece and leave a few hundredths of a second between them.
+        joined = os.path.join(work, 'joined.ts')
+        cmd = [ffmpeg, '-hide_banner', '-loglevel', 'error', '-y',
+               '-i', joined, '-ss', f'{skip:.3f}', '-map', '0:v:0', '-map', '0:a:0?'] + list(video_args) + [
                '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-movflags', '+faststart', path]
         try:
+            with open(joined, 'wb') as out:
+                for piece in pieces:
+                    with open(os.path.join(work, piece), 'rb') as f:
+                        shutil.copyfileobj(f, out)
             done = self.popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             _, err = done.communicate(timeout=600)
             if done.returncode != 0:
